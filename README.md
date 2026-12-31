@@ -57,7 +57,22 @@ sudo ./sectools.sh --list                          # list available tools
 | `--update` / `--upgrade` | `apt update` / `apt upgrade` first |
 | `-y, --yes` | Assume defaults (non-interactive) |
 | `--no-color` | Plain output |
+| `--verify` | Smoke-test the installed tools |
 | `-h, --help` / `-V, --version` | Help / version |
+
+### Reliability
+
+- The exit status is `0` if everything succeeded, `1` if anything failed and `2`
+  for bad usage, so unattended runs can depend on it.
+- Downloads are validated before they replace anything, and checked against the
+  publisher's SHA-256 where one is available.
+- Installing a tool can never remove another package (`apt-get --no-remove`).
+- `--verify` starts every tool to prove that it works; it also runs automatically
+  after `--tools`.
+- GitHub allows 60 anonymous API calls an hour; past that, the script reads the
+  public release pages instead. Setting `GITHUB_TOKEN` raises the limit.
+- In Docker, run with `--cap-add NET_ADMIN`: Kali's `nmap` cannot start without it
+  and is otherwise reported as failed.
 
 Output auto-adapts to the terminal (colour, Unicode, `NO_COLOR`), each phase
 ends with an `ok / skipped / failed` summary, and failures are recorded in
@@ -80,7 +95,8 @@ BloodHound is installed as **Community Edition** (`bloodhound-CE`), which brings
 its own neo4j in its Docker stack &mdash; no standalone neo4j is installed.
 
 **Burp Suite Professional** (`burpsuite-pro`) always fetches the latest official
-build from PortSwigger and installs it unattended to `/opt/BurpSuitePro`. It is
+build from PortSwigger and installs it unattended to `/opt/BurpSuitePro`; re-running
+the tools phase updates it. It is
 the same installer as Community &mdash; it activates as Professional with **your
 own licence key**, entered on first launch. No key or activation logic is stored
 in this script.
