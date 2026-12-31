@@ -88,8 +88,9 @@ in this script.
 `fzf` and `bat` are installed for the invoking user (not root); `bat` is aliased
 to `cat` in `~/.zshrc` and `~/.bashrc`. The ProjectDiscovery tools (`nuclei`,
 `httpx`, `subfinder`, `katana`, `dnsx`, `naabu`) are pulled from their latest
-GitHub release rather than the lagging apt build, and an older installed copy is
-replaced &mdash; so re-running the tools phase also updates them.
+GitHub release into `/usr/local/bin`, which takes precedence over any lagging apt
+build (left in place, since other packages may depend on it) &mdash; so re-running
+the tools phase also updates them.
 
 Python tools are installed with **pipx** into isolated virtualenvs (binaries on
 `/usr/local/bin`) rather than `pip install --break-system-packages`. Fallbacks

@@ -551,19 +551,15 @@ pd_is_latest() {
 }
 
 # Install the latest linux_amd64 release of <binary> from <owner/repo> into
-# /usr/local/bin, first removing whatever distro package currently owns the
-# binary on PATH so no stale duplicate shadows it.
+# /usr/local/bin, which precedes /usr/bin on PATH and so wins over any distro
+# copy. Never apt-remove the distro package instead: on Kali /usr/bin/httpx
+# belongs to the python3-httpx library, and removing that takes netexec,
+# certipy-ad and the kali-linux-* metapackages with it.
 install_pd_tool() {
-    local bin="$1" repo="$2" url tmp cur_bin owner
+    local bin="$1" repo="$2" url tmp
     url="$(curl -fsSL --connect-timeout 10 --max-time 30 "https://api.github.com/repos/$repo/releases/latest" 2>/dev/null \
         | grep -oE "https://[^\"]*${bin}_[^\"]*linux_amd64\\.zip" | head -1)"
     [[ -n "$url" ]] || { echo "could not resolve latest ${bin} linux_amd64 asset"; return 1; }
-
-    cur_bin="$(command -v "$bin" 2>/dev/null || true)"
-    if [[ -n "$cur_bin" ]]; then
-        owner="$(dpkg -S "$cur_bin" 2>/dev/null | cut -d: -f1)"
-        [[ -n "$owner" ]] && sudo apt-get -qq -y remove "$owner" >/dev/null 2>&1 || true
-    fi
 
     tmp="$(mktemp -d)"
     curl -fsSL --max-time 120 "$url" -o "$tmp/${bin}.zip" || { rm -rf "$tmp"; return 1; }
@@ -591,23 +587,41 @@ pipx_install() {
 ###############################################################################
 # Burp Suite Professional - always fetch the latest official build
 #
-# Resolves the newest release from PortSwigger's release feed, downloads the
-# official Linux installer, and runs it unattended into /opt/BurpSuitePro.
+# Resolves the newest stable desktop release from PortSwigger's release feed,
+# downloads the official Linux installer, verifies its published SHA-256, and
+# runs it unattended into /opt/BurpSuitePro. Professional and Community ship as
+# one "desktop" build; the feed also lists DAST releases, which must be ignored.
 # Licensing is deliberately untouched: the build activates as Professional only
 # with your own licence key, entered on first launch. No key or activation logic
 # is stored in this script.
 ###############################################################################
 install_burp_pro() {
     local dir="/opt/BurpSuitePro"
-    local ver tmp rc
-    ver="$(curl -fsSL --connect-timeout 10 --max-time 30 'https://portswigger.net/burp/releases/data?pageSize=20' 2>/dev/null \
-        | grep -oE '"version":"[0-9][0-9.]*"' | head -1 | grep -oE '[0-9][0-9.]*')"
-    [[ -n "$ver" ]] || { echo "could not resolve latest Burp version from portswigger.net"; return 1; }
+    local platform build ver sha tmp rc
+    case "$(uname -m)" in
+        x86_64)        platform="Linux" ;;
+        aarch64|arm64) platform="LinuxArm64" ;;
+        *)             echo "no Burp Linux installer for $(uname -m)"; return 1 ;;
+    esac
+    build="$(curl -fsSL --connect-timeout 10 --max-time 30 'https://portswigger.net/burp/releases/data?pageSize=20' \
+        | jq -r --arg p "$platform" '
+            [ .ResultSet.Results[]
+              | select(.buildCategory == "desktop" and (.releaseChannels | index("Stable")))
+              | .builds[] | select(.BuildCategoryPlatform == $p) ][0]
+            | select(. != null) | "\(.Version) \(.Sha256Checksum)"')"
+    read -r ver sha <<< "$build"
+    [[ "$ver" =~ ^[0-9]+(\.[0-9]+)+$ && "$sha" =~ ^[0-9a-fA-F]{64}$ ]] \
+        || { echo "could not resolve latest Burp release from portswigger.net"; return 1; }
     tmp="$(mktemp -d)"
-    if ! curl -fsSL --max-time 300 \
-        "https://portswigger.net/burp/releases/download?product=pro&version=${ver}&type=Linux" \
+    # ~500 MB download: abort when stalled rather than on a fixed deadline.
+    if ! curl -fsSL --connect-timeout 10 --speed-limit 10240 --speed-time 60 \
+        "https://portswigger.net/burp/releases/download?product=desktop&version=${ver}&type=${platform}" \
         -o "$tmp/burp_installer.sh"; then
-        rm -rf "$tmp"; return 1
+        echo "Burp ${ver} download failed"; rm -rf "$tmp"; return 1
+    fi
+    # Never execute an unverified download as root (a bad URL yields HTML).
+    if ! echo "${sha}  $tmp/burp_installer.sh" | sha256sum -c --status; then
+        echo "Burp ${ver} installer failed its SHA-256 check"; rm -rf "$tmp"; return 1
     fi
     # install4j unattended mode; the installer bundles its own JRE.
     # SC2024: $LOGFILE is user-writable in the launch dir; our shell applies the
@@ -616,7 +630,12 @@ install_burp_pro() {
     sudo sh "$tmp/burp_installer.sh" -q -dir "$dir" -overwrite >>"$LOGFILE" 2>&1
     rc=$?
     rm -rf "$tmp"
-    return $rc
+    [[ $rc -eq 0 ]] || return "$rc"
+    # The unified desktop build names its launcher "BurpSuite"; keep the
+    # documented BurpSuitePro path working.
+    if [[ ! -e "$dir/BurpSuitePro" && -x "$dir/BurpSuite" ]]; then
+        sudo ln -s BurpSuite "$dir/BurpSuitePro"
+    fi
 }
 
 # validate_tool_filter <csv> <label> - warn on names in --only/--skip that are
@@ -839,7 +858,8 @@ define_tools() {
     # --- Burp Suite Professional (latest official build; you supply the licence)
     tool "burpsuite-pro" \
         "install_burp_pro" \
-        "[[ -e /opt/BurpSuitePro/BurpSuitePro ]]"
+        "[[ -x /opt/BurpSuitePro/BurpSuitePro ]]" \
+        "command -v jq >/dev/null 2>&1 || $APT_GET -qq -y install jq"
 }
 
 install_tools() {
