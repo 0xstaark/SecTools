@@ -72,16 +72,30 @@ seclists · rustscan · wfuzz · ffuf · gobuster · feroxbuster · certipy-ad �
 pypykatz · sublime-text · docker · docker-compose · bloodhound-CE · netexec ·
 impacket · responder · mitm6 · evil-winrm · enum4linux-ng · ldapdomaindump ·
 smbmap · pipx · fzf · bat · masscan · nuclei · httpx · subfinder · coercer ·
-bloodyAD · ligolo-ng
+bloodyAD · ligolo-ng · katana · dnsx · naabu · nmap · amass · gowitness ·
+sqlmap · hashcat · john · adidnsdump · pywhisker · terminator · tmux · jq ·
+proxychains-ng · burpsuite-pro
 
 BloodHound is installed as **Community Edition** (`bloodhound-CE`), which brings
 its own neo4j in its Docker stack &mdash; no standalone neo4j is installed.
 
+**Burp Suite Professional** (`burpsuite-pro`) always fetches the latest official
+build from PortSwigger and installs it unattended to `/opt/BurpSuitePro`. It is
+the same installer as Community &mdash; it activates as Professional with **your
+own licence key**, entered on first launch. No key or activation logic is stored
+in this script.
+
 `fzf` and `bat` are installed for the invoking user (not root); `bat` is aliased
 to `cat` in `~/.zshrc` and `~/.bashrc`. The ProjectDiscovery tools (`nuclei`,
-`httpx`, `subfinder`) are pulled from their latest GitHub release rather than the
-lagging apt build, and an older installed copy is replaced &mdash; so re-running
-the tools phase also updates them.
+`httpx`, `subfinder`, `katana`, `dnsx`, `naabu`) are pulled from their latest
+GitHub release rather than the lagging apt build, and an older installed copy is
+replaced &mdash; so re-running the tools phase also updates them.
+
+Python tools are installed with **pipx** into isolated virtualenvs (binaries on
+`/usr/local/bin`) rather than `pip install --break-system-packages`. Fallbacks
+for tools without an apt package use an **explicit official git URL** (e.g.
+NetExec, enum4linux-ng) instead of a bare PyPI name, so a typosquatted package
+cannot be installed as root.
 </details>
 
 <details>
@@ -97,7 +111,7 @@ Invoke-DCOM, Invoke-RunasCs, powercat
 linux-exploit-suggester, linuxprivchecker, LinEnum, chisel, PlumHound
 
 **Release / repo:** kerbrute, PSTools, AutoRecon, PetitPotam, PassTheCert,
-SprayingToolkit, BloodHound.py
+SprayingToolkit, BloodHound.py, windapsearch, gMSADumper, PKINITtools
 
 **Obfuscated builds** (`--obfuscated`): the Flangvik ObfuscatedSharpCollection
 set, saved to an `obfuscated/` sub-folder.

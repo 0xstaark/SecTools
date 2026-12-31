@@ -235,6 +235,17 @@ require_dependencies() {
             exit 1
         fi
     fi
+
+    # pipx powers the isolated Python-tool installs; ensure it (and the venv
+    # module it relies on) are present before any tool uses pipx_install.
+    if ! command -v pipx >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+        # SC2024: $LOGFILE lives in the launch dir (user-writable), so having our
+        # shell apply the redirect rather than the sudo'd command is intended.
+        # shellcheck disable=SC2024
+        ($APT_GET -qq -y install pipx python3-venv >>"$LOGFILE" 2>&1 \
+            || sudo python3 -m pip install -q --break-system-packages pipx >>"$LOGFILE" 2>&1) \
+            & spinner "pipx" "installing" "ready"
+    fi
 }
 
 check_network() {
@@ -563,6 +574,66 @@ install_pd_tool() {
 }
 
 ###############################################################################
+# pipx install helper
+#
+# Installs Python CLI tools into isolated virtualenvs with their binaries placed
+# on the system PATH (/usr/local/bin). Preferred over 'pip install
+# --break-system-packages' (which pollutes the system interpreter) and over bare
+# 'pip install <name>' fallbacks (which can be hijacked by a typosquatted PyPI
+# package and run as root). Every spec below is explicit: a known PyPI name or a
+# URL to the project's official git repository.
+###############################################################################
+pipx_install() {
+    sudo env PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin PIPX_MAN_DIR=/usr/local/share/man \
+        pipx install "$@"
+}
+
+###############################################################################
+# Burp Suite Professional - always fetch the latest official build
+#
+# Resolves the newest release from PortSwigger's release feed, downloads the
+# official Linux installer, and runs it unattended into /opt/BurpSuitePro.
+# Licensing is deliberately untouched: the build activates as Professional only
+# with your own licence key, entered on first launch. No key or activation logic
+# is stored in this script.
+###############################################################################
+install_burp_pro() {
+    local dir="/opt/BurpSuitePro"
+    local ver tmp rc
+    ver="$(curl -fsSL --connect-timeout 10 --max-time 30 'https://portswigger.net/burp/releases/data?pageSize=20' 2>/dev/null \
+        | grep -oE '"version":"[0-9][0-9.]*"' | head -1 | grep -oE '[0-9][0-9.]*')"
+    [[ -n "$ver" ]] || { echo "could not resolve latest Burp version from portswigger.net"; return 1; }
+    tmp="$(mktemp -d)"
+    if ! curl -fsSL --max-time 300 \
+        "https://portswigger.net/burp/releases/download?product=pro&version=${ver}&type=Linux" \
+        -o "$tmp/burp_installer.sh"; then
+        rm -rf "$tmp"; return 1
+    fi
+    # install4j unattended mode; the installer bundles its own JRE.
+    # SC2024: $LOGFILE is user-writable in the launch dir; our shell applies the
+    # redirect by design, not the sudo'd installer.
+    # shellcheck disable=SC2024
+    sudo sh "$tmp/burp_installer.sh" -q -dir "$dir" -overwrite >>"$LOGFILE" 2>&1
+    rc=$?
+    rm -rf "$tmp"
+    return $rc
+}
+
+# validate_tool_filter <csv> <label> - warn on names in --only/--skip that are
+# not real tools, so a typo (e.g. "bloodhound" vs "bloodhound-CE") is visible
+# instead of silently matching nothing.
+validate_tool_filter() {
+    [[ ${#T_NAME[@]} -eq 0 ]] && define_tools
+    local name
+    local IFS=','
+    for name in $1; do
+        [[ -z "$name" ]] && continue
+        printf '%s\n' "${T_NAME[@]}" | grep -qx -- "$name" \
+            || warn "${2}: unknown tool '${C_BOLD}${name}${C_RESET}' (see --list)"
+    done
+}
+
+###############################################################################
 # Phase: install tools
 ###############################################################################
 # -----------------------------------------------------------------------------
@@ -602,11 +673,11 @@ define_tools() {
         "command -v feroxbuster >/dev/null 2>&1"
 
     tool "certipy-ad" \
-        "sudo python3 -m pip install -q --break-system-packages certipy-ad || sudo python3 -m pip install -q certipy-ad" \
-        "command -v certipy-ad >/dev/null 2>&1"
+        "pipx_install certipy-ad" \
+        "command -v certipy >/dev/null 2>&1"
 
     tool "pypykatz" \
-        "sudo python3 -m pip install -q --break-system-packages pypykatz || sudo python3 -m pip install -q pypykatz" \
+        "pipx_install pypykatz" \
         "command -v pypykatz >/dev/null 2>&1"
 
     tool "sublime-text" \
@@ -628,11 +699,11 @@ define_tools() {
 
     # --- Active Directory / network tooling (apt on Kali, pip/gem fallback) ---
     tool "netexec" \
-        "$APT_GET -qq -y install netexec || sudo python3 -m pip install -q --break-system-packages netexec || sudo python3 -m pip install -q netexec" \
+        "$APT_GET -qq -y install netexec || pipx_install git+https://github.com/Pennyw0rth/NetExec.git" \
         "command -v netexec >/dev/null 2>&1 || command -v nxc >/dev/null 2>&1"
 
     tool "impacket" \
-        "$APT_GET -qq -y install impacket-scripts || sudo python3 -m pip install -q --break-system-packages impacket || sudo python3 -m pip install -q impacket" \
+        "$APT_GET -qq -y install impacket-scripts || pipx_install impacket" \
         "command -v impacket-secretsdump >/dev/null 2>&1 || command -v secretsdump.py >/dev/null 2>&1"
 
     tool "responder" \
@@ -640,23 +711,23 @@ define_tools() {
         "command -v responder >/dev/null 2>&1"
 
     tool "mitm6" \
-        "$APT_GET -qq -y install mitm6 || sudo python3 -m pip install -q --break-system-packages mitm6 || sudo python3 -m pip install -q mitm6" \
+        "$APT_GET -qq -y install mitm6 || pipx_install mitm6" \
         "command -v mitm6 >/dev/null 2>&1"
 
     tool "evil-winrm" \
-        "$APT_GET -qq -y install evil-winrm || sudo gem install evil-winrm" \
+        "$APT_GET -qq -y install evil-winrm || { $APT_GET -qq -y install ruby ruby-dev >/dev/null 2>&1; sudo gem install evil-winrm; }" \
         "command -v evil-winrm >/dev/null 2>&1"
 
     tool "enum4linux-ng" \
-        "$APT_GET -qq -y install enum4linux-ng || sudo python3 -m pip install -q --break-system-packages enum4linux-ng || sudo python3 -m pip install -q enum4linux-ng" \
+        "$APT_GET -qq -y install enum4linux-ng || pipx_install git+https://github.com/cddmp/enum4linux-ng.git" \
         "command -v enum4linux-ng >/dev/null 2>&1"
 
     tool "ldapdomaindump" \
-        "$APT_GET -qq -y install ldapdomaindump || sudo python3 -m pip install -q --break-system-packages ldapdomaindump || sudo python3 -m pip install -q ldapdomaindump" \
+        "$APT_GET -qq -y install ldapdomaindump || pipx_install ldapdomaindump" \
         "command -v ldapdomaindump >/dev/null 2>&1"
 
     tool "smbmap" \
-        "$APT_GET -qq -y install smbmap || sudo python3 -m pip install -q --break-system-packages smbmap || sudo python3 -m pip install -q smbmap" \
+        "$APT_GET -qq -y install smbmap || pipx_install smbmap" \
         "command -v smbmap >/dev/null 2>&1"
 
     # --- Recon / pivoting -----------------------------------------------------
@@ -689,20 +760,92 @@ define_tools() {
         "pd_is_latest subfinder projectdiscovery/subfinder"
 
     tool "coercer" \
-        "$APT_GET -qq -y install coercer || sudo python3 -m pip install -q --break-system-packages coercer || sudo python3 -m pip install -q coercer" \
+        "$APT_GET -qq -y install coercer || pipx_install coercer" \
         "command -v coercer >/dev/null 2>&1"
 
     tool "bloodyAD" \
-        "$APT_GET -qq -y install bloodyad || sudo python3 -m pip install -q --break-system-packages bloodyAD || sudo python3 -m pip install -q bloodyAD" \
-        "command -v bloodyAD >/dev/null 2>&1"
+        "$APT_GET -qq -y install bloodyad || pipx_install bloodyAD" \
+        "command -v bloodyAD >/dev/null 2>&1 || command -v bloodyad >/dev/null 2>&1"
 
     tool "ligolo-ng" \
         "$APT_GET -qq -y install ligolo-ng || { lg_url=\$(curl -fsSL --connect-timeout 10 --max-time 30 https://api.github.com/repos/nicocha30/ligolo-ng/releases/latest | grep -o 'https://[^\"]*proxy[^\"]*linux_amd64.tar.gz' | head -1); [ -n \"\$lg_url\" ] && curl -fsSL --max-time 120 \"\$lg_url\" -o /tmp/ligolo.tgz && sudo tar -xzf /tmp/ligolo.tgz -C /usr/local/bin proxy && sudo mv -f /usr/local/bin/proxy /usr/local/bin/ligolo-proxy && rm -f /tmp/ligolo.tgz; }" \
         "command -v ligolo-proxy >/dev/null 2>&1 || command -v ligolo-ng >/dev/null 2>&1"
+
+    tool "katana" \
+        "install_pd_tool katana projectdiscovery/katana" \
+        "pd_is_latest katana projectdiscovery/katana"
+
+    tool "dnsx" \
+        "install_pd_tool dnsx projectdiscovery/dnsx" \
+        "pd_is_latest dnsx projectdiscovery/dnsx"
+
+    tool "naabu" \
+        "install_pd_tool naabu projectdiscovery/naabu" \
+        "pd_is_latest naabu projectdiscovery/naabu" \
+        "$APT_GET -qq -y install libpcap-dev >/dev/null 2>&1 || true"
+
+    # --- Scanning / recon -----------------------------------------------------
+    tool "nmap" \
+        "$APT_GET -qq -y install nmap" \
+        "command -v nmap >/dev/null 2>&1"
+
+    tool "amass" \
+        "$APT_GET -qq -y install amass || { am_url=\$(curl -fsSL --connect-timeout 10 --max-time 30 https://api.github.com/repos/owasp-amass/amass/releases/latest | grep -oE 'https://[^\"]*amass_Linux_amd64.zip' | head -1); [ -n \"\$am_url\" ] && am_tmp=\$(mktemp -d) && curl -fsSL --max-time 180 \"\$am_url\" -o \"\$am_tmp/amass.zip\" && unzip -o \"\$am_tmp/amass.zip\" -d \"\$am_tmp\" >/dev/null 2>&1 && sudo install -m 0755 \"\$(find \"\$am_tmp\" -name amass -type f | head -1)\" /usr/local/bin/amass; rm -rf \"\$am_tmp\"; }" \
+        "command -v amass >/dev/null 2>&1"
+
+    tool "gowitness" \
+        "$APT_GET -qq -y install gowitness || { gw_url=\$(curl -fsSL --connect-timeout 10 --max-time 30 https://api.github.com/repos/sensepost/gowitness/releases/latest | grep -oE 'https://[^\"]*[Ll]inux[^\"]*amd64' | head -1); [ -n \"\$gw_url\" ] && sudo curl -fsSL --max-time 180 \"\$gw_url\" -o /usr/local/bin/gowitness && sudo chmod 0755 /usr/local/bin/gowitness; }" \
+        "command -v gowitness >/dev/null 2>&1"
+
+    tool "sqlmap" \
+        "$APT_GET -qq -y install sqlmap" \
+        "command -v sqlmap >/dev/null 2>&1"
+
+    # --- Password cracking ----------------------------------------------------
+    tool "hashcat" \
+        "$APT_GET -qq -y install hashcat" \
+        "command -v hashcat >/dev/null 2>&1"
+
+    tool "john" \
+        "$APT_GET -qq -y install john" \
+        "command -v john >/dev/null 2>&1"
+
+    # --- Active Directory extras (pipx, isolated) -----------------------------
+    tool "adidnsdump" \
+        "pipx_install adidnsdump" \
+        "command -v adidnsdump >/dev/null 2>&1"
+
+    tool "pywhisker" \
+        "pipx_install pywhisker" \
+        "command -v pywhisker >/dev/null 2>&1"
+
+    # --- Terminal / quality-of-life -------------------------------------------
+    tool "terminator" \
+        "$APT_GET -qq -y install terminator" \
+        "command -v terminator >/dev/null 2>&1"
+
+    tool "tmux" \
+        "$APT_GET -qq -y install tmux" \
+        "command -v tmux >/dev/null 2>&1"
+
+    tool "jq" \
+        "$APT_GET -qq -y install jq" \
+        "command -v jq >/dev/null 2>&1"
+
+    tool "proxychains-ng" \
+        "$APT_GET -qq -y install proxychains-ng || $APT_GET -qq -y install proxychains4" \
+        "command -v proxychains4 >/dev/null 2>&1 || command -v proxychains-ng >/dev/null 2>&1 || command -v proxychains >/dev/null 2>&1"
+
+    # --- Burp Suite Professional (latest official build; you supply the licence)
+    tool "burpsuite-pro" \
+        "install_burp_pro" \
+        "[[ -e /opt/BurpSuitePro/BurpSuitePro ]]"
 }
 
 install_tools() {
     [[ ${#T_NAME[@]} -eq 0 ]] && define_tools
+    [[ -n "$ONLY_LIST" ]] && validate_tool_filter "$ONLY_LIST" "--only"
+    [[ -n "$SKIP_LIST" ]] && validate_tool_filter "$SKIP_LIST" "--skip"
 
     if [[ "$DRY_RUN" -ne 1 && $UID -ne 0 ]]; then
         warn "Installing tools requires elevated privileges."
@@ -961,6 +1104,15 @@ git_download "https://github.com/byt3bl33d3r/SprayingToolkit.git" "SprayingToolk
 
 #Downloading BloodHound.py for Community Edition Bloodhound (CE)
 git_download "https://github.com/dirkjanm/BloodHound.py.git" "bloodhound.py"
+
+#Downloading windapsearch (LDAP enumeration)
+git_download "https://github.com/ropnop/windapsearch.git" "windapsearch"
+
+#Downloading gMSADumper
+git_download "https://github.com/micahvandeusen/gMSADumper.git" "gMSADumper"
+
+#Downloading PKINITtools
+git_download "https://github.com/dirkjanm/PKINITtools.git" "PKINITtools"
 
 
 #####################################################################################################################
