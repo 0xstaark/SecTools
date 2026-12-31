@@ -69,8 +69,10 @@ sudo ./sectools.sh --list                          # list available tools
 - Installing a tool can never remove another package (`apt-get --no-remove`).
 - `--verify` starts every tool to prove that it works; it also runs automatically
   after `--tools`.
-- GitHub allows 60 anonymous API calls an hour. If you hit that, set
-  `GITHUB_TOKEN` and use `sudo --preserve-env=GITHUB_TOKEN`.
+- GitHub allows 60 anonymous API calls an hour; past that, the script reads the
+  public release pages instead. Setting `GITHUB_TOKEN` raises the limit.
+- In Docker, run with `--cap-add NET_ADMIN`: Kali's `nmap` cannot start without it
+  and is otherwise reported as failed.
 
 Output auto-adapts to the terminal (colour, Unicode, `NO_COLOR`), each phase
 ends with an `ok / skipped / failed` summary, and failures are recorded in
